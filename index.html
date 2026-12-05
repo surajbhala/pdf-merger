@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF Merger</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:24px 16px;background:#f7f7f9;color:#1c1c22}
+#drop{display:block;border:2px dashed #888;border-radius:12px;padding:32px;text-align:center;background:#fff;cursor:pointer}
+li{background:#fff;margin:8px 0;padding:10px;border-radius:8px;display:flex;gap:6px;align-items:center}
+ul{padding:0}li span{flex:1;overflow-wrap:anywhere}
+button{padding:8px 12px;border:0;border-radius:6px;background:#e4e4ea;color:inherit;cursor:pointer}
+#merge{width:100%;background:#2455d6;color:#fff;font-size:1rem}
+button:disabled{opacity:.4;cursor:default}
+</style>
+</head>
+<body>
+<h1>PDF Merger</h1>
+<p>Your files stay on your device. Nothing is uploaded.</p>
+<label id="drop">Click or drop PDF files here
+  <input id="pick" type="file" accept="application/pdf,.pdf" multiple hidden>
+</label>
+<ul id="list"></ul>
+<button id="merge" disabled>Merge and download</button>
+<p id="status" role="status"></p>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let files = [], busy = false;
+
+function add(selected) {
+  const pdfs = [...selected].filter(f => /\.pdf$/i.test(f.name));
+  files.push(...pdfs);
+  $('status').textContent = pdfs.length < selected.length ? 'Non-PDF files were skipped.' : '';
+  render();
+}
+
+function render() {
+  $('list').replaceChildren(...files.map((f, i) => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = `${i + 1}. ${f.name}`;
+    li.append(name,
+      btn('↑', 'Move up', () => move(i, i - 1), i === 0),
+      btn('↓', 'Move down', () => move(i, i + 1), i === files.length - 1),
+      btn('✕', 'Remove', () => { files.splice(i, 1); render(); }));
+    return li;
+  }));
+  $('merge').disabled = busy || files.length < 2;
+}
+
+function btn(text, label, action, disabled = false) {
+  const b = document.createElement('button');
+  b.textContent = text; b.ariaLabel = label; b.onclick = action; b.disabled = disabled;
+  return b;
+}
+
+function move(a, b) { [files[a], files[b]] = [files[b], files[a]]; render(); }
+
+$('pick').onchange = e => { add(e.target.files); e.target.value = ''; };
+$('drop').ondragover = e => e.preventDefault();
+$('drop').ondrop = e => { e.preventDefault(); add(e.dataTransfer.files); };
+
+$('merge').onclick = async () => {
+  busy = true; render();
+  $('status').textContent = 'Merging...';
+  let current = '';
+  try {
+    const out = await PDFLib.PDFDocument.create();
+    for (const f of [...files]) {
+      current = f.name;
+      const src = await PDFLib.PDFDocument.load(await f.arrayBuffer());
+      const pages = await out.copyPages(src, src.getPageIndices());
+      pages.forEach(p => out.addPage(p));
+    }
+    current = '';
+    const url = URL.createObjectURL(new Blob([await out.save()], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'merged.pdf'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    $('status').textContent = 'Done. Check your downloads.';
+  } catch (err) {
+    $('status').textContent = `Could not merge ${current}. It may be password-protected or damaged.`;
+    console.error(err);
+  }
+  busy = false; render();
+};
+</script>
+</body>
+</html>
